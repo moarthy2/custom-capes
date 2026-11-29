@@ -19,8 +19,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use mod_api::{
-    ClientHost, ClientLevelLoadEvent, ClientSetupEvent, ClientTickPostEvent, Hooks,
-    PlayerCapeOverride, RenderPlayerPostEvent, ResolvePlayerCapeEvent,
+    ClientHost, ClientLevelLoadEvent, ClientSetupContext, ClientSetupEvent, ClientTickPostEvent,
+    Hooks, PlayerCapeOverride, RenderPlayerPostEvent, ResolvePlayerCapeEvent,
 };
 
 pub use runtime::Cape;
@@ -40,7 +40,7 @@ struct CustomCapes;
 
 #[mod_api::sunrise_mod]
 impl Hooks for CustomCapes {
-    fn client_setup(&self, host: &mut dyn ClientHost, _event: &mut ClientSetupEvent) {
+    fn client_setup(&self, host: &mut dyn ClientSetupContext, _event: &mut ClientSetupEvent) {
         if !host.on(MOD_ID) {
             return;
         }
@@ -88,7 +88,7 @@ impl Hooks for CustomCapes {
         };
         let id = lock(runtime).dynamic_capes.get(cape.hash.as_ref()).cloned();
         if let Some(id) = id {
-            event.cape = Some(PlayerCapeOverride::new(id));
+            *event.cape = Some(PlayerCapeOverride::new(id));
         }
     }
 
@@ -97,7 +97,7 @@ impl Hooks for CustomCapes {
             return;
         }
         LOCAL_RENDERED.store(true, Ordering::Relaxed);
-        if event.parts.is_some() && !NATIVE_ACTIVE.load(Ordering::Relaxed) {
+        if event.model.is_some() && !NATIVE_ACTIVE.load(Ordering::Relaxed) {
             render::draw(event.player, event.who, event.draw);
         }
     }
