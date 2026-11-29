@@ -54,6 +54,17 @@ pub fn config_path(instance_dir: &Path) -> PathBuf {
     instance_dir.join("config").join(MOD_ID).join("config.json")
 }
 
+pub fn instance_dir() -> Option<PathBuf> {
+    if let Some(home) = std::env::var_os("HORIZON_HOME") {
+        let home = PathBuf::from(home);
+        if home.is_dir() {
+            return Some(home);
+        }
+    }
+    let cwd = std::env::current_dir().ok()?;
+    (cwd.join("horizon-skins.json").is_file() || cwd.join("options.txt").is_file()).then_some(cwd)
+}
+
 pub fn load_or_default(instance_dir: &Path) -> Config {
     let path = config_path(instance_dir);
     match std::fs::read(&path) {
@@ -116,8 +127,10 @@ mod tests {
 
     #[test]
     fn offline_only_round_trips() {
-        let mut config = Config::default();
-        config.name_fallback = NameFallback::OfflineOnly;
+        let config = Config {
+            name_fallback: NameFallback::OfflineOnly,
+            ..Config::default()
+        };
         let json = serde_json::to_string(&config).unwrap();
         assert!(json.contains("\"nameFallback\":\"offline-only\""));
         let parsed: Config = serde_json::from_str(&json).unwrap();
@@ -126,9 +139,11 @@ mod tests {
 
     #[test]
     fn urls_are_https_and_end_in_slash() {
-        let mut config = Config::default();
-        config.base_url = "http://example.com".to_owned();
-        config.mirror_url = "https://cdn.example.com/base".to_owned();
+        let config = Config {
+            base_url: "http://example.com".to_owned(),
+            mirror_url: "https://cdn.example.com/base".to_owned(),
+            ..Config::default()
+        };
         let config = config.sanitized();
         assert_eq!(config.base_url, super::DEFAULT_BASE_URL);
         assert_eq!(config.mirror_url, "https://cdn.example.com/base/");

@@ -7,16 +7,13 @@ use crate::cache;
 use crate::config;
 use crate::identity;
 use crate::index::Index;
-use crate::native;
 use crate::net;
 use crate::png;
 use crate::runtime::{Runtime, lock};
 
-static PREPARE: Mutex<()> = Mutex::new(());
-
 pub enum Job {
     Init(PathBuf),
-    Refresh(PathBuf, Option<u128>),
+    Refresh(PathBuf),
     Index,
     Cape(String),
 }
@@ -47,8 +44,8 @@ impl WorkerPool {
                         };
                         match job {
                             Some(Job::Init(instance_dir)) => process_init(&runtime, instance_dir),
-                            Some(Job::Refresh(instance_dir, uuid)) => {
-                                process_refresh(&runtime, instance_dir, uuid)
+                            Some(Job::Refresh(instance_dir)) => {
+                                process_refresh(&runtime, instance_dir)
                             }
                             Some(Job::Index) => process_index(&runtime),
                             Some(Job::Cape(hash)) => process_cape(&runtime, &hash),
@@ -85,59 +82,15 @@ fn process_init(runtime: &Arc<Mutex<Runtime>>, instance_dir: PathBuf) {
     }
     refresh_index(runtime);
     process_cleanup(runtime);
-    prepare_native(runtime, &instance_dir, None);
 }
 
-fn process_refresh(runtime: &Arc<Mutex<Runtime>>, instance_dir: PathBuf, uuid: Option<u128>) {
+fn process_refresh(runtime: &Arc<Mutex<Runtime>>, instance_dir: PathBuf) {
     {
         let mut runtime = lock(runtime);
         let config = config::load_or_default(&instance_dir);
         runtime.configure(instance_dir.clone(), config);
     }
     refresh_index(runtime);
-    prepare_native(runtime, &instance_dir, uuid);
-}
-
-fn prepare_native(
-    runtime: &Arc<Mutex<Runtime>>,
-    instance_dir: &std::path::Path,
-    uuid: Option<u128>,
-) {
-    let _prepare = PREPARE.lock().unwrap_or_else(|poison| poison.into_inner());
-    let (root, base, mirror) = {
-        let runtime = lock(runtime);
-        (
-            runtime.cache_root.clone(),
-            runtime.base_url.clone(),
-            runtime.mirror_url.clone(),
-        )
-    };
-    let Some(root) = root else {
-        crate::finish_native(Ok(None), instance_dir, uuid);
-        return;
-    };
-    if let Some(hash) = native::wanted_hash(instance_dir, uuid) {
-        ensure_cape(&root, &base, &mirror, &hash);
-    }
-    let installed = native::install(instance_dir, uuid);
-    crate::finish_native(installed, instance_dir, uuid);
-}
-
-fn ensure_cape(root: &std::path::Path, base: &str, mirror: &str, hash: &str) {
-    if let Some(bytes) = cache::read_cape(root, hash) {
-        if png::decode_cape(&bytes, hash).is_ok() {
-            return;
-        }
-        cache::remove_cape(root, hash);
-    }
-    match fetch_cape(base, mirror, hash) {
-        Ok(bytes) => {
-            if let Err(error) = cache::write_cape(root, hash, &bytes) {
-                eprintln!("[custom_capes] could not cache cape {hash}: {error}");
-            }
-        }
-        Err(error) => eprintln!("[custom_capes] cape fetch failed for {hash}: {error}"),
-    }
 }
 
 fn process_index(runtime: &Arc<Mutex<Runtime>>) {

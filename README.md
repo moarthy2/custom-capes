@@ -1,15 +1,16 @@
 # Custom Capes
 
-A client-side Starling native mod that draws custom capes from a public
-GitHub registry. Other players do not need the mod: they see their own vanilla
-cape or elytra. Servers need nothing.
+A client-side Starling native mod that draws capes from a public GitHub
+registry. It uses Starling's own player cape model, transform and animation
+through the `resolve_player_cape` mod hook. Other players do not need the mod:
+they see their own vanilla cape or elytra. Servers need nothing.
 
-The mod is a source `.smod` pinned to Sunrise `26.3` build
+The package is source and pinned to Sunrise `26.3` build
 `f14184524b217848665731c62b430f22a5b2b8fe` (the `mod-api/player-cape` branch).
-It uses only public client hooks and has no mixins. For the local player it
-writes the game's own cape choice and PNG, so the native cape path draws it,
-including over an elytra. Other players are drawn with the exact vanilla cape
-model and animation through `resolve_player_cape`.
+It uses only public client hooks and has no mixins. The game build must contain
+`resolve_player_cape`; Starling Preview 5 (`819c05ad2e...`) does not, and this
+mod cannot render custom capes on it. The hook is proposed upstream so official
+Starling builds can use the same native path.
 
 ## Install
 
@@ -24,8 +25,9 @@ model and animation through `resolve_player_cape`.
    ```
 
 3. Restart the game. At client setup the mod starts the index fetch. Every
-   world join or dimension change refreshes it again with an ETag, downloads
-   the local cape if needed, and writes the native wardrobe choice. The first
+   world join or dimension change refreshes it again with an ETag and downloads
+   the local cape if needed. It never writes `horizon-skins.json` or
+   `game-wardrobe/`; the game's own wardrobe choice is left alone. The first
    run creates the config at `config/custom_capes/config.json`.
 
 The registry defaults point at the intended Pages/jsDelivr deployment. If the
@@ -50,13 +52,13 @@ config; no rebuild is needed. See `../registry/README.md` for deployment.
   index refreshes may continue; a disabled mod never draws a custom cape.
 - `showOwnCape` controls the local player's third-person model;
   `showOthersCapes` controls other players.
-- `preferOfficialCape` is false by default. The cape hook does not expose
-  whether a player owns an official cape, so setting this to true disables
-  custom cape drawing rather than risk covering one.
+- `preferOfficialCape` is false by default. The hook does not expose whether a
+  player owns an official cape, so setting this to true disables custom cape
+  drawing rather than risk covering one.
 - `nameFallback` is `always` (match names for every player) or `offline-only`
   (match a name only when the player's UUID is the offline UUID of that name).
-  The cape hook receives the player's profile UUID, so either mode works for
-  other players; the local player is still matched through its real UUID.
+  The hook receives every player's profile UUID and name, so either mode works
+  for the local player and other players.
 - `baseUrl` is fetched first; `mirrorUrl` is the fallback. Both must be HTTPS and
   end in `/`. They are the only hosts the mod contacts, with redirects refused.
   jsDelivr branch caches can lag behind Pages for up to its edge TTL; Pages is
@@ -71,8 +73,8 @@ and the defaults are used for that refresh.
 - **Name**: a case-insensitive `names` entry applies to the playing profile,
   subject to `nameFallback`. One `name-` registry upload covers a premium and a
   cracked account with the same name. A UUID entry always wins over a name
-  entry. The selected profile comes from `accounts.json`; without it, the join
-  UUID and an existing profile key are used.
+  entry. The hook supplies the join UUID and profile name, so no `accounts.json`
+  read is needed.
 - **Offline/cracked**: the client derives the same offline UUID as the server
   (MD5 of `OfflinePlayer:<name>`, UUID v3). No session, Mojang API, or skin
   request is made.
@@ -86,18 +88,15 @@ and the defaults are used for that refresh.
   running world. Cape downloads use two worker threads and retry at 1, 5, then
   30 minutes. Textures are kept in memory in an LRU of 256; cape files untouched
   for 30 days are removed at startup.
-- **Native choice**: the resolved PNG is written to
-  `game-wardrobe/images/<sha256>.png` and only the playing profile in
-  `horizon-skins.json` gets `{"local":"<sha256>"}`. Other profiles are never
-  written. The game reads this choice when it loads or leaves the wardrobe, so
-  a change detected in a running world is used the next time the game loads it.
-  The mod leaves `"hidden"` choices alone, so Hide Cape stays hidden. A one-time
-  migration removes local capes installed by older builds on unrelated
-  profiles.
-- **Data**: all state is under `starling/`: `custom_capes/cache/`,
-  `config/custom_capes/config.json`, `game-wardrobe/images/`, and the game's
-  `horizon-skins.json`. The selected account name, UUID, and provider are read
-  from the game's private `accounts.json`; tokens are never read.
+- **Native rendering**: for each frame the mod answers `resolve_player_cape`
+  with a live 64×64 dynamic texture. The game draws the vanilla player cape
+  model, transform and animation with it, and applies the same Skin
+  Customization, elytra, invisibility/spectator and stock-cape-layer rules as a
+  vanilla cape. The local player and other players use the same hook. No custom
+  geometry, overlay, or wardrobe write is used.
+- **Data**: all state is under `starling/`: `custom_capes/cache/` and
+  `config/custom_capes/config.json`. The mod does not read `accounts.json` and
+  does not write the game's wardrobe files.
 - **Network**: only `index.json` and `capes/<hash16>.png` are requested.
   Redirects, non-HTTPS URLs, responses over the limits, wrong dimensions, and
   hash mismatches are rejected. Failures are logged once per attempt and never
@@ -105,13 +104,15 @@ and the defaults are used for that refresh.
 
 ## Rendering
 
-- **Local player**: the mod hands the PNG to the game's own wardrobe. The
-  native cape layer draws it on the player model and over an elytra. Transparent
-  pixels and the original cape geometry behave as the game intends.
-- **Other players**: `resolve_player_cape` selects the live 64×64 dynamic
-  texture. The game draws it with the vanilla player cape model, transform and
-  animation, and applies the same elytra and Skin Customization rules as a
-  normal cape. No overlay geometry is used.
+- **Local player and other players**: `resolve_player_cape` selects the live
+  64×64 dynamic texture. The game copies the top 64×32 half into a shared cape
+  slot and draws it with the vanilla player cape model, transform and animation.
+- An elytra on the chest still draws instead of the cape, and a cape stock layer
+  hidden through `EntityLayers` stays hidden. Invisible and spectator players
+  follow the vanilla rules.
+- **Title screen**: the panorama preview skips `resolve_player_cape`, so the
+  title-screen player preview shows the vanilla cape. Custom capes appear on
+  players in a loaded world.
 - The hook receives each player's profile UUID and name, so UUID and name
   registry entries both work for remote players.
 
@@ -131,7 +132,7 @@ against the pinned Sunrise build. From this directory:
 
 ```sh
 cargo sunrise-mod build
-cargo test --lib --offline
+cargo test --lib
 ```
 
 The source modules are unit-tested for hashes, identity, index parsing, config,
@@ -142,19 +143,17 @@ After a registry is live, the ignored round-trip test can be run with:
 ```sh
 CUSTOM_CAPES_LIVE_BASE=https://moarthy2.github.io/moarthy2/ \
 CUSTOM_CAPES_LIVE_CAPE=<hash16> \
-cargo test --lib --offline -- --ignored live_registry_round_trip
+cargo test --lib -- --ignored live_registry_round_trip
 ```
 
 ## Limitations
 
-- **One native choice per account.** Only the playing profile receives the
-  registry cape. Other profiles keep their own game choices.
+- **Requires the hook build.** The mod needs a Starling build with
+  `resolve_player_cape`; Preview 5 (`819c05ad2e...`) does not have it. The
+  pinned build is `f14184524b...`.
+- **Title-screen preview is vanilla.** The panorama path skips the hook.
 - **No official cape preference.** Setting `preferOfficialCape` to true disables
   custom capes instead of guessing.
-- **No invisibility or spectator detection.** `entity_is_invisible` and
-  `entity_spectator` are server-only. The cape hook can still run for an
-  invisible player's layer pass, so a custom cape may draw on an invisible
-  body.
 - **No in-game visual test was possible here.** The package compiles against the
   patched API, but visual behaviour on the exact game build needs a manual test.
 - The mod is native and unsandboxed; use the same trust rules as any native mod.

@@ -1,7 +1,7 @@
 id = "custom_capes"
 name = "Custom Capes"
-version = "2.1.0"
-description = "Client-side custom capes from a public GitHub registry."
+version = "3.0.0"
+description = "Client-side custom capes drawn with the native player cape model."
 authors = []
 side = "client"
 capabilities = ["registries"]

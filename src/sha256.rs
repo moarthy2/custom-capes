@@ -95,8 +95,7 @@ pub fn hex(digest: [u8; 32]) -> String {
 }
 
 pub fn hash16(input: &[u8]) -> String {
-    let digest = sha256(input);
-    digest[..8].iter().map(|b| format!("{b:02x}")).collect()
+    hex(sha256(input))[..16].to_owned()
 }
 
 #[cfg(test)]

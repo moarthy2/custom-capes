@@ -6,21 +6,19 @@ mod identity;
 mod index;
 mod lru;
 mod md5;
-mod native;
 mod net;
 mod png;
-mod render;
 mod runtime;
 mod sha256;
 mod worker;
 
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use mod_api::{
-    ClientHost, ClientLevelLoadEvent, ClientSetupContext, ClientSetupEvent, ClientTickPostEvent,
-    Hooks, PlayerCapeOverride, RenderPlayerPostEvent, ResolvePlayerCapeEvent,
+    ClientHost, ClientLevelLoadEvent, ClientReloadHost, ClientResourcesReloadedEvent,
+    ClientSetupContext, ClientSetupEvent, ClientTickPostEvent, Hooks, PlayerCapeOverride,
+    ResolvePlayerCapeEvent,
 };
 
 pub use runtime::Cape;
@@ -32,8 +30,6 @@ pub const MOD_ID: &str = "custom_capes";
 static INIT: OnceLock<()> = OnceLock::new();
 static RUNTIME: OnceLock<Arc<Mutex<Runtime>>> = OnceLock::new();
 static POOL: OnceLock<WorkerPool> = OnceLock::new();
-static NATIVE_ACTIVE: AtomicBool = AtomicBool::new(false);
-static LOCAL_RENDERED: AtomicBool = AtomicBool::new(false);
 
 #[derive(Default)]
 struct CustomCapes;
@@ -44,7 +40,7 @@ impl Hooks for CustomCapes {
         if !host.on(MOD_ID) {
             return;
         }
-        let Some(dir) = native::instance_dir() else {
+        let Some(dir) = config::instance_dir() else {
             return;
         };
         initialize(dir);
@@ -56,31 +52,25 @@ impl Hooks for CustomCapes {
         }
         let instance_dir = host.instance_dir();
         initialize(instance_dir.clone());
-        let uuid = host.local_player().map(|player| player.uuid());
-        render::set_local_uuid(uuid);
-        submit(Job::Refresh(instance_dir, uuid));
+        submit(Job::Refresh(instance_dir));
     }
 
     fn client_tick_post(&self, host: &mut dyn ClientHost, _event: &mut ClientTickPostEvent) {
         if !host.on(MOD_ID) {
             return;
         }
-        let Some(local) = host.local_player().map(|player| player.uuid()) else {
-            return;
-        };
         if INIT.get().is_none() {
             initialize(host.instance_dir());
         }
-        render::set_local_uuid(Some(local));
         tick();
         ensure_dynamic_capes(host);
     }
 
     fn resolve_player_cape(&self, host: &dyn ClientHost, event: &mut ResolvePlayerCapeEvent<'_>) {
-        if !host.on(MOD_ID) || event.player.local {
+        if !host.on(MOD_ID) {
             return;
         }
-        let Some(cape) = cape_for(event.uuid, event.player.name, false) else {
+        let Some(cape) = cape_for(event.uuid, event.player.name, event.player.local) else {
             return;
         };
         let Some(runtime) = RUNTIME.get() else {
@@ -92,36 +82,14 @@ impl Hooks for CustomCapes {
         }
     }
 
-    fn render_player_post(&self, host: &dyn ClientHost, event: &mut RenderPlayerPostEvent<'_>) {
-        if !host.on(MOD_ID) || !event.who.local {
-            return;
+    fn client_resources_reloaded(
+        &self,
+        _context: &dyn ClientReloadHost,
+        _event: &mut ClientResourcesReloadedEvent,
+    ) {
+        if let Some(runtime) = RUNTIME.get() {
+            lock(runtime).dynamic_capes.clear();
         }
-        LOCAL_RENDERED.store(true, Ordering::Relaxed);
-        if event.model.is_some() && !NATIVE_ACTIVE.load(Ordering::Relaxed) {
-            render::draw(event.player, event.who, event.draw);
-        }
-    }
-}
-
-pub(crate) fn finish_native(
-    result: Result<Option<String>, String>,
-    dir: &Path,
-    uuid: Option<u128>,
-) {
-    if native::local_hidden(dir, uuid) {
-        NATIVE_ACTIVE.store(true, Ordering::Relaxed);
-        eprintln!("[custom_capes] local cape is hidden; keeping the game choice");
-        return;
-    }
-    match result {
-        Ok(Some(id)) => {
-            if !LOCAL_RENDERED.load(Ordering::Relaxed) {
-                NATIVE_ACTIVE.store(true, Ordering::Relaxed);
-            }
-            eprintln!("[custom_capes] native cape installed: {id}");
-        }
-        Ok(None) => {}
-        Err(error) => eprintln!("[custom_capes] native cape failed: {error}"),
     }
 }
 
@@ -209,7 +177,7 @@ pub fn cape_for(uuid: u128, name: &str, is_local: bool) -> Option<Cape> {
         return None;
     }
     let cape = runtime.resolve(uuid, name)?;
-    if runtime.textures.contains(cape.hash.as_ref()) || render::has_pattern(cape.hash.as_ref()) {
+    if runtime.textures.contains(cape.hash.as_ref()) {
         return Some(cape);
     }
     if runtime.negative_wait(cape.hash.as_ref(), std::time::Instant::now()) {
@@ -221,20 +189,6 @@ pub fn cape_for(uuid: u128, name: &str, is_local: bool) -> Option<Cape> {
         submit(Job::Cape(hash));
     }
     None
-}
-
-pub fn remote_names_allowed() -> bool {
-    let Some(runtime) = RUNTIME.get() else {
-        return false;
-    };
-    let runtime = lock(runtime);
-    runtime.config.name_fallback == config::NameFallback::Always
-}
-
-pub fn texture(hash: &str) -> Option<Vec<u8>> {
-    let runtime = RUNTIME.get()?;
-    let mut runtime = lock(runtime);
-    runtime.textures.get(hash).cloned()
 }
 
 fn submit(job: Job) {

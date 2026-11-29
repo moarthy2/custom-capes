@@ -198,8 +198,10 @@ mod tests {
             runtime.resolve(1, "Steve").unwrap().hash.as_ref(),
             "0123456789abcdef"
         );
-        let mut config = Config::default();
-        config.base_url = "https://example.com/".into();
+        let config = Config {
+            base_url: "https://example.com/".into(),
+            ..Config::default()
+        };
         runtime.configure(PathBuf::from("/tmp/custom-capes"), config);
         assert!(runtime.resolve(1, "Steve").is_none());
     }

@@ -19,6 +19,7 @@ impl Lru {
         self.map.contains_key(key)
     }
 
+    #[cfg(test)]
     pub fn get(&mut self, key: &str) -> Option<&Vec<u8>> {
         if let Some(position) = self.order.iter().position(|entry| entry == key)
             && let Some(entry) = self.order.remove(position)
