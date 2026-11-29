@@ -1,0 +1,11 @@
+id = "custom_capes"
+name = "Custom Capes"
+version = "2.1.0"
+description = "Client-side custom capes from a public GitHub registry."
+authors = []
+side = "client"
+capabilities = ["registries"]
+
+[native]
+game = "26.3"
+sunrise = "f14184524b217848665731c62b430f22a5b2b8fe"
