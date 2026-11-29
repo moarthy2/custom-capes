@@ -1,29 +1,23 @@
 # Custom Capes
 
-A client-side Horizon/Starling native mod that draws custom capes from a public
+A client-side Starling native mod that draws custom capes from a public
 GitHub registry. Other players do not need the mod: they see their own vanilla
 cape or elytra. Servers need nothing.
 
-The mod pins Horizon `26.3` at build `db7638b30c531c7f8004fdc5b6946de468db7aac`
-and Mixins `e59da9094f0c2fdda6c627fe9eff22dec6a906f0`. Build it against those
-exact revisions.
-
-The package has no `[native.mixin]`; it uses only public client hooks. For the
-local player it writes the game's own cape choice and PNG, so the native cape
-path draws it, including over an elytra. Other players are drawn with an
-additive overlay because the public hooks expose no way to change their cape
-texture.
+The mod is a source `.smod` pinned to Sunrise `26.3` build
+`f14184524b217848665731c62b430f22a5b2b8fe` (the `mod-api/player-cape` branch).
+It uses only public client hooks and has no mixins. For the local player it
+writes the game's own cape choice and PNG, so the native cape path draws it,
+including over an elytra. Other players are drawn with the exact vanilla cape
+model and animation through `resolve_player_cape`.
 
 ## Install
 
-1. Copy `custom_capes.hmod` into the instance's `horizon-native-mods/` folder
-   (beside `options.txt`) and Compile. Native mods use the flat `.hmod` package;
-   the launcher compiles the source for the instance. A `.hnmod` is Starling's
-   old native mod format, which no longer compiles: only the flat `.hmod` is a
-   native mod. The source tree keeps the historical wrapper under `legacy/`
-   for reference; it is not part of this package and must not be installed.
+1. Copy `custom_capes.smod` into the instance's native mod folder (beside
+   `options.txt`) and Compile. The launcher builds the source against the pinned
+   game build. A `.hmod` from the old Horizon route is not this package.
 2. Make sure the instance allows native code and turn the mod on. The mod is
-   normally enabled with this line beside `options.txt` in `horizon-mods.txt`:
+   normally enabled with this line beside `options.txt` in the native mod list:
 
    ```text
    mod.custom_capes:true
@@ -56,14 +50,13 @@ config; no rebuild is needed. See `../registry/README.md` for deployment.
   index refreshes may continue; a disabled mod never draws a custom cape.
 - `showOwnCape` controls the local player's third-person model;
   `showOthersCapes` controls other players.
-- `preferOfficialCape` is false by default. The render hooks do not expose
+- `preferOfficialCape` is false by default. The cape hook does not expose
   whether a player owns an official cape, so setting this to true disables
   custom cape drawing rather than risk covering one.
 - `nameFallback` is `always` (match names for every player) or `offline-only`
   (match a name only when the player's UUID is the offline UUID of that name).
-  The client render hook does not receive another player's real UUID, so
-  `offline-only` skips name lookups for other players; the local player is still
-  matched through its real UUID.
+  The cape hook receives the player's profile UUID, so either mode works for
+  other players; the local player is still matched through its real UUID.
 - `baseUrl` is fetched first; `mirrorUrl` is the fallback. Both must be HTTPS and
   end in `/`. They are the only hosts the mod contacts, with redirects refused.
   jsDelivr branch caches can lag behind Pages for up to its edge TTL; Pages is
@@ -115,16 +108,12 @@ and the defaults are used for that refresh.
 - **Local player**: the mod hands the PNG to the game's own wardrobe. The
   native cape layer draws it on the player model and over an elytra. Transparent
   pixels and the original cape geometry behave as the game intends.
-- **Other players**: the public render hook exposes no cape texture, so the mod
-  samples each cape PNG into a 10×16 color grid for each main face and draws
-  those cells as small opaque quads with the game's white sprite. It does not
-  use the shared `horizon/modimage` slot and needs no mixin.
-- The overlay quads use the vanilla cape transform, positioned at the player's
-  feet with the player's body turn, and sit half a texel behind the vanilla cape
-  plane so the two do not z-fight. The cape angles with walking and idle
-  motion, approximately as the vanilla cape does.
-- Transparent cells are skipped. The thin side, top, and bottom faces of the
-  cape box are not drawn. The vanilla cape or elytra is still drawn underneath.
+- **Other players**: `resolve_player_cape` selects the live 64×64 dynamic
+  texture. The game draws it with the vanilla player cape model, transform and
+  animation, and applies the same elytra and Skin Customization rules as a
+  normal cape. No overlay geometry is used.
+- The hook receives each player's profile UUID and name, so UUID and name
+  registry entries both work for remote players.
 
 ## Privacy and identity
 
@@ -137,18 +126,16 @@ upload private or sensitive images.
 
 ## Build and test
 
-From this directory:
+The package is source; the launcher or `cargo sunrise-mod build` compiles it
+against the pinned Sunrise build. From this directory:
 
 ```sh
-HORIZON_SDK_BASE=/tmp/opencode/sdk-base cargo horizon-mod build
-cargo horizon-mod check target/horizon-mod/custom_capes.hmod
+cargo sunrise-mod build
 cargo test --lib --offline
 ```
 
-`cargo horizon-mod check` validates the package and prints its SHA-256; it does
-not execute native code. The source modules are unit-tested for hashes, identity,
-index parsing, config, cache/LRU, validation, retry/backoff, PNG decoding, and
-pattern sampling and cape-cell placement.
+The source modules are unit-tested for hashes, identity, index parsing, config,
+cache/LRU, validation, retry/backoff, and PNG decoding.
 
 After a registry is live, the ignored round-trip test can be run with:
 
@@ -160,25 +147,16 @@ cargo test --lib --offline -- --ignored live_registry_round_trip
 
 ## Limitations
 
-- **Remote players cannot use the native path.** The client exposes no other
-  player's equipment or cape texture, so their cape is the overlay and the
-  vanilla cape or elytra remains underneath. The overlay does not inspect an
-  elytra and approximates walking and idle movement only.
 - **One native choice per account.** Only the playing profile receives the
   registry cape. Other profiles keep their own game choices.
 - **No official cape preference.** Setting `preferOfficialCape` to true disables
   custom capes instead of guessing.
-- **Remote UUIDs are not available.** Names are matched with the offline UUID
-  under `nameFallback: always`; with `offline-only`, other players' names are
-  skipped. A UUID-only registry entry for another premium player cannot be
-  matched by the client.
 - **No invisibility or spectator detection.** `entity_is_invisible` and
-  `entity_spectator` are server-only. The render hook can still run for an
+  `entity_spectator` are server-only. The cape hook can still run for an
   invisible player's layer pass, so a custom cape may draw on an invisible
   body.
-- **No in-game visual test was possible here.** The package compiles and passes
-  the static checks, but visual behaviour on the exact game build needs a manual
-  test.
+- **No in-game visual test was possible here.** The package compiles against the
+  patched API, but visual behaviour on the exact game build needs a manual test.
 - The mod is native and unsandboxed; use the same trust rules as any native mod.
 - No settings UI is provided; edit the JSON config.
 - The mod is client-only and does not change server data or other players'
